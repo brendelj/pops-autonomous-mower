@@ -1,0 +1,63 @@
+# ESP32 four-wheel cart motor controller — Revision 11 candidate
+**Unvalidated development firmware. Do not use for powered operation.** The original Rev10 mixer and RC wiring are retained; the startup banner identifies Revision 11, while the historical source header still describes Rev10.
+
+## Responsibility
+The cart selects RC or autonomous commands using its physical mode switch, applies the four-wheel mixer, compensation, ramping and sonar interlocks, and reports status. Position calculation and path tracking belong to the S3 navigation controller.
+
+```mermaid
+flowchart TD
+ R[RC receiver] --> M[Physical RC/AUTO mode selection]
+ A[S3 serial commands] --> M
+ M --> N[Arming and timeouts]
+ N --> P[Ramp and obstacle interlock]
+ P --> W[Four-wheel mixer and PWM]
+ U[Front and rear sonar] --> P
+ E[ALL_STOP latch] --> D[Motor enable LOW]
+ P --> S[STATUS to S3]
+```
+
+## GPIO wiring
+| Function | GPIO |
+|---|---|
+| RC steering / throttle | 34 / 35 |
+| RC/AUTO switch (LOW=AUTO) | 23 |
+| Serial2 RX / TX | 16 / 17 |
+| Front-left RPWM / LPWM | 25 / 26 |
+| Front-right RPWM / LPWM | 27 / 14 |
+| Rear-left RPWM / LPWM | 32 / 33 |
+| Rear-right RPWM / LPWM | 18 / 19 |
+| Motor enable | 13 |
+| Front sonar trigger / echo | 21 / 22 |
+| Rear sonar trigger / echo | 4 / 5 |
+Use compatible 3.3 V logic and shared signal ground. Verify sonar echo level shifting. GPIO22 LOW at boot selects legacy bench mode; it bypasses sonar protection, so motor power must be disconnected. GPIO23 is an input, not a physical RC signal router.
+
+## Motor control and calibration
+PWM 16 kHz, 10 bits. Front wheel diameter 11.50, rear 12.25 (ratio 1.0652). Existing per-wheel direction and calibration constants remain in source. Throttle/steering normalized -1 to +1. Ramp acceleration 2 units/s, deceleration 6 units/s. Pivot power limit 0.65; pivot transition begins at absolute throttle 0.06 and ends at 0.22. Steering reduction blends with speed. RC deadbands 20 us steering and 10 us throttle. Preserve calibrated endpoints and verify each wheel direction with propulsion disconnected.
+
+## Mode selection and timing
+Switch debounce 50 ms; mode transition neutral hold 300 ms. RC requires fresh pulses (150 ms timeout) and neutral arming for 300 ms. AUTO requires fresh commands within 300 ms. Task watchdog 1 s. Normal neutral command in AUTO halts rather than ramping. The watchdog and software stop are not independent hardware safety systems.
+
+## Serial2 interface
+115200 8N1, newline-delimited.
+| Input | Meaning |
+|---|---|
+| DRV,t,s | Signed integer throttle and steering, each -1000 to 1000 |
+| DRV,t,s*HH | Optional two-digit hexadecimal XOR of characters before asterisk; S3 sends this form |
+| STOP | Neutral autonomous command, not global emergency stop |
+| ALL_STOP | Latch stop and drive motor enable LOW regardless of mode |
+Checksum requirement is currently false for legacy compatibility. No remote reset command is implemented.
+
+Cart output nominally every 100 ms: STATUS,autoMode,frontBlocked,rearBlocked,fault,latched,rampThrottle,rampSteering. Boolean fields 0/1. Unarmed sonar contributes to blocked status; fault includes bench mode. Ramp values are internal command values, not measured wheel velocity; status is emitted before the current loop's drive update. USB diagnostic output nominally once per second. Sonar events: OBS,FRONT/REAR,millimeters; CLEAR,FRONT/REAR,millimeters; SENSOR_FAULT,FRONT/REAR.
+
+## Sonar and obstacle behavior
+Stop threshold 30.48 cm, clear threshold 38.10 cm. Valid measurement interval 20–600 cm; nominal sampling interval 70 ms; echo timeout 30 ms; fault limit 3. Legacy no-echo-is-clear policy remains enabled. Outside bench mode, forward motion into blocked/faulted/unarmed front sonar or reverse into rear sonar sets throttle and steering to zero. If either end is blocked, steering is suppressed; straight movement away is allowed only if that direction is clear. Sonars do not provide full side coverage.
+
+## ALL STOP limitations
+Software latch survives mode changes but not power cycle. Startup enables the motor driver after 500 ms; independent hardware cutoff and persistent/manual reset have not been implemented. Do not interpret reboot as an approved reset. The navigation controller's physical-stop verification is not complete.
+
+## Bench validation plan
+Disconnect propulsion power. Compile for actual ESP32 core version (source has core v2/v3 branches). Verify RC pulse capture, neutral arming, mode switching, command timeout, checksum rejection, status format, sonar fault and blocked-direction behavior, pivot suppression, ALL_STOP in both modes and no unintended output after mode change. Verify PWM and enable signals using instrumentation. Do not proceed to powered testing until safety deficiencies are resolved.
+
+## Revision history
+- Rev10: smooth pivot transition and responsive moving steering.
+- Rev11 candidate (2026-11-29): cart status feedback, conservative obstacle steering interlock, immediate AUTO neutral, volatile ALL_STOP latch.
