@@ -1,6 +1,6 @@
 /*
 ==========================================================================================
- POPS' AUTONOMOUS MOWER - MOWER CART DRIVE CONTROLLER                     (revision 10)
+ POPS' AUTONOMOUS MOWER - MOWER CART DRIVE CONTROLLER                     (revision 12)
 ==========================================================================================
  REVISION 10 - SMOOTH PIVOT TRANSITION AND RESPONSIVE MOVING STEERING
  -----------------------------------------------------------------------------------------
@@ -99,8 +99,8 @@
                             |   ESP-WROOM-32  |
                             |                 |
  UNUSED                EN  | o             o | D23 / GPIO23  <--- RC/AUTO SWITCH
- UNUSED        VP / GPIO36 | o             o | D22 / GPIO22  <--- FRONT JSN ECHO *
- UNUSED        VN / GPIO39 | o             o | TX0 / GPIO1        USB SERIAL TX
+ FRONT BUMPER  VP / GPIO36 | o             o | D22 / GPIO22  <--- FRONT JSN ECHO *
+ REAR BUMPER   VN / GPIO39 | o             o | TX0 / GPIO1        USB SERIAL TX
  FlySky CH1 STEERING --->34| o             o | RX0 / GPIO3        USB SERIAL RX
  FlySky CH2 THROTTLE --->35| o             o | D21 / GPIO21  ---> FRONT JSN TRIG
  REAR LEFT RPWM       <---32| o             o | D19 / GPIO19  ---> REAR RIGHT LPWM
@@ -124,8 +124,8 @@
  -----------------------------------------------------------------------------------------
  LEFT SIDE                               RIGHT SIDE
  EN        UNUSED                        GPIO23   RC/AUTO SWITCH
- GPIO36    UNUSED                        GPIO22   FRONT JSN-SR04T ECHO *
- GPIO39    UNUSED                        GPIO1    USB SERIAL TX
+ GPIO36    FRONT BUMPER NO                        GPIO22   FRONT JSN-SR04T ECHO *
+ GPIO39    REAR BUMPER NO                        GPIO1    USB SERIAL TX
  GPIO34    FLYSKY CH1 STEERING           GPIO3    USB SERIAL RX
  GPIO35    FLYSKY CH2 THROTTLE           GPIO21   FRONT JSN-SR04T TRIG
  GPIO32    REAR LEFT RPWM                GPIO19   REAR RIGHT LPWM
@@ -280,6 +280,8 @@ const uint8_t PIN_FR_RPWM=27, PIN_FR_LPWM=14;
 const uint8_t PIN_RL_RPWM=32, PIN_RL_LPWM=33;
 const uint8_t PIN_RR_RPWM=18, PIN_RR_LPWM=19;
 const uint8_t PIN_MOTOR_ENABLE=13;
+// Normally open contacts to GND; external 10k pull-ups to 3.3V required.
+const uint8_t PIN_FRONT_BUMPER=36, PIN_REAR_BUMPER=39;
 const uint8_t PIN_FRONT_TRIG=21, PIN_FRONT_ECHO=22;
 const uint8_t PIN_REAR_TRIG=4, PIN_REAR_ECHO=5;
 
@@ -386,6 +388,20 @@ void stopAllMotors(){stopMotor(PIN_FL_RPWM,PIN_FL_LPWM);stopMotor(PIN_FR_RPWM,PI
 bool allStop=false;
 void haltAll(){stopAllMotors();rampThrottle=0.0f;rampSteering=0.0f;lastRampMs=millis();}
 
+// Capture even brief contact during sonar polling. No debounce on activation.
+volatile bool frontHit=false,rearHit=false;
+void IRAM_ATTR frontBumperISR(){frontHit=true;}
+void IRAM_ATTR rearBumperISR(){rearHit=true;}
+void checkBumpers(){
+ bool f=frontHit||digitalRead(PIN_FRONT_BUMPER)==LOW;
+ bool r=rearHit||digitalRead(PIN_REAR_BUMPER)==LOW;
+ if(!f&&!r)return;
+ digitalWrite(PIN_MOTOR_ENABLE,LOW);
+ allStop=true;haltAll();autoCommandValid=false;rcArmed=false;
+ static bool reportedF=false,reportedR=false;
+ if(f&&!reportedF){Serial2.println("BUMPER,FRONT");Serial.println("BUMPER FRONT: ALL STOP");reportedF=true;}
+ if(r&&!reportedR){Serial2.println("BUMPER,REAR");Serial.println("BUMPER REAR: ALL STOP");reportedR=true;}
+}
 void normalizeWheelCommands(float&fl,float&fr,float&rl,float&rr){
  float m=max(max(fabs(fl),fabs(fr)),max(fabs(rl),fabs(rr)));
  if(m>1.0f){fl/=m;fr/=m;rl/=m;rr/=m;}
@@ -486,11 +502,12 @@ float slewLimit(float cur,float target,float dt){
  if(delta>maxStep)delta=maxStep;else if(delta<-maxStep)delta=-maxStep;return cur+delta;
 }
 void driveWithRamp(float targetThrottle,float targetSteering){
+ checkBumpers();if(allStop)return;
  uint32_t now=millis();float dt=(now-lastRampMs)/1000.0f;lastRampMs=now;if(dt>0.1f)dt=0.1f;
  targetThrottle=constrain(targetThrottle,-1.0f,1.0f)*MAX_THROTTLE;targetSteering=constrain(targetSteering,-1.0f,1.0f);
  rampThrottle=slewLimit(rampThrottle,targetThrottle,dt);rampSteering=slewLimit(rampSteering,targetSteering,dt);
  float t=rampThrottle,s=rampSteering;applyObstacleInterlock(t,s);rampThrottle=t;rampSteering=s;
- driveMower(t,s);
+ checkBumpers();if(!allStop)driveMower(t,s);
 }
 
 void autoStopCommand(){autoThrottle=0.0f;autoSteering=0.0f;autoCommandValid=true;lastAutoCommandMs=millis();}
@@ -525,15 +542,18 @@ bool readAutoSwitch(){
 const char* sonarText(const SonarState& s){return s.fault?"FAULT":(s.blocked?"BLOCK":"clear");}
 void printStatus(bool autoMode){
  uint32_t now=millis();if(now-lastStatusMs<STATUS_INTERVAL_MS)return;lastStatusMs=now;
- Serial.printf("REV11 mode=%s ramp=%+.2f/%+.2f rcArmed=%d GPIO22=%d sonarDisabled=%d front=%s(%.0fcm,%s) rear=%s(%.0fcm,%s)\n",
+ Serial.printf("REV12 mode=%s ramp=%+.2f/%+.2f rcArmed=%d GPIO22=%d sonarDisabled=%d front=%s(%.0fcm,%s) rear=%s(%.0fcm,%s)\n",
  autoMode?"AUTO":"RC",rampThrottle,rampSteering,rcArmed?1:0,digitalRead(PIN_FRONT_ECHO),benchRequested?1:0,
  sonarText(frontSonar),frontSonar.distanceCm,frontSonar.armed?"armed":"UNARMED",
  sonarText(rearSonar),rearSonar.distanceCm,rearSonar.armed?"armed":"UNARMED");
 }
 
 void setup(){
- Serial.begin(115200);Serial.println("POPS MOWER CART FIRMWARE REVISION 11");Serial2.begin(115200,SERIAL_8N1,PIN_AUTO_RX,PIN_AUTO_TX);
+ Serial.begin(115200);Serial.println("POPS MOWER CART FIRMWARE REVISION 12");Serial2.begin(115200,SERIAL_8N1,PIN_AUTO_RX,PIN_AUTO_TX);
  pinMode(PIN_MOTOR_ENABLE,OUTPUT);digitalWrite(PIN_MOTOR_ENABLE,LOW);
+ pinMode(PIN_FRONT_BUMPER,INPUT);pinMode(PIN_REAR_BUMPER,INPUT);
+ attachInterrupt(digitalPinToInterrupt(PIN_FRONT_BUMPER),frontBumperISR,FALLING);
+ attachInterrupt(digitalPinToInterrupt(PIN_REAR_BUMPER),rearBumperISR,FALLING);
  pinMode(PIN_RC_STEERING,INPUT);pinMode(PIN_RC_THROTTLE,INPUT);pinMode(PIN_AUTO_SWITCH,INPUT_PULLUP);
  // GPIO22 is shared with front ECHO. Unplug the ECHO wire AND divider before using jumper.
  pinMode(PIN_FRONT_ECHO,INPUT_PULLUP);delay(5);
@@ -551,7 +571,7 @@ void setup(){
  else Serial.println("ULTRASONIC DISABLED: RC available after neutral arming; AUTO disabled.");
  switchStable=switchCandidate=(digitalRead(PIN_AUTO_SWITCH)==LOW);switchCandidateMs=millis();
  previousAutoMode=switchStable;modeChangeMs=millis();autoCommandValid=false;rcArmed=false;rcNeutralTiming=false;
- delay(500);digitalWrite(PIN_MOTOR_ENABLE,HIGH);
+ delay(500);checkBumpers();if(!allStop)digitalWrite(PIN_MOTOR_ENABLE,HIGH);
 #if CORE_V3
  esp_task_wdt_config_t wdtCfg={};wdtCfg.timeout_ms=WDT_TIMEOUT_S*1000;wdtCfg.idle_core_mask=0;wdtCfg.trigger_panic=true;
  esp_task_wdt_reconfigure(&wdtCfg);
@@ -562,14 +582,14 @@ void setup(){
 }
 
 void loop(){
- esp_task_wdt_reset();readAutoSerial();updateSonars();
+ esp_task_wdt_reset();checkBumpers();readAutoSerial();if(!allStop)updateSonars();checkBumpers();
  const bool autoMode=readAutoSwitch();
  if(autoMode!=previousAutoMode){
   haltAll();modeChangeMs=millis();previousAutoMode=autoMode;autoThrottle=autoSteering=0.0f;autoCommandValid=false;
   rcArmed=false;rcNeutralTiming=false;
  }
  printStatus(autoMode);static uint32_t lastLink=0;
- if(millis()-lastLink>=100){lastLink=millis();Serial2.printf("STATUS,%d,%d,%d,%d,%d,%.3f,%.3f\n",autoMode,frontSonar.blocked||!frontSonar.armed,rearSonar.blocked||!rearSonar.armed,frontSonar.fault||rearSonar.fault||benchRequested,allStop,rampThrottle,rampSteering);}
+ if(millis()-lastLink>=100){lastLink=millis();Serial2.printf("STATUS,%d,%d,%d,%d,%d,%.3f,%.3f\n",autoMode,frontHit||digitalRead(PIN_FRONT_BUMPER)==LOW||frontSonar.blocked||!frontSonar.armed,rearHit||digitalRead(PIN_REAR_BUMPER)==LOW||rearSonar.blocked||!rearSonar.armed,frontSonar.fault||rearSonar.fault||benchRequested,allStop,rampThrottle,rampSteering);}
  if(allStop){haltAll();digitalWrite(PIN_MOTOR_ENABLE,LOW);delay(5);return;}
  if(millis()-modeChangeMs<MODE_CHANGE_STOP_MS){haltAll();delay(5);return;}
  if(autoMode){
@@ -589,7 +609,7 @@ void loop(){
    lastRcDebugMs=now;float dl,dr;calculateDriveCommands(t,s,dl,dr);
    float dfl=dl*FRONT_WHEEL_SCALE*FL_TRIM,dfr=dr*FRONT_WHEEL_SCALE*FR_TRIM;
    float drl=dl*RL_TRIM,drr=dr*RR_TRIM;normalizeWheelCommands(dfl,dfr,drl,drr);
-   Serial.printf("REV11 CH1=%u CH2=%u T=%+.2f S=%+.2f L=%+.2f R=%+.2f FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f | MOTOR_SIGN FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f\n",
+   Serial.printf("REV12 CH1=%u CH2=%u T=%+.2f S=%+.2f L=%+.2f R=%+.2f FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f | MOTOR_SIGN FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f\n",
      sp,tp,t,s,dl,dr,dfl,dfr,drl,drr,FL_REVERSED?-dfl:dfl,FR_REVERSED?-dfr:dfr,RL_REVERSED?-drl:drl,RR_REVERSED?-drr:drr);
   }
   if(!rcArmed){
