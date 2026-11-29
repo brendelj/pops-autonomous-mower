@@ -1,0 +1,2 @@
+# Step 2: multi-segment mission candidate
+While disarmed: configure and approve yard, MISSION_CLEAR, send contiguous SEG commands in meters and m/s, then MISSION_APPROVE. ARM requires start within 0.10 m. Up to 1024 segments; rejected segment clears staging. At each endpoint command neutral and wait for measured low speed/yaw before advancing. Completion disarms. No automatic restart. Volatile only; no obstacle map or detour execution yet. No firmware compilation or hardware testing performed. Do not use for powered testing.

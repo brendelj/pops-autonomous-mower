@@ -110,6 +110,8 @@ double sonarSpeedFactor(const NavSonar& s,uint32_t now){
 }
 PopsMission::Yard yard;
 bool yardApproved=false;
+constexpr size_t MAX_SEGMENTS=1024;
+Segment mission[MAX_SEGMENTS]; size_t missionCount=0,missionIndex=0; bool missionApproved=false;
 bool discoveryPending=false;
 bool imuReady=false,imuCalibrated=false; double magX=0,magY=0,magScaleX=1,magScaleY=1,headingOffset=0,impactG=0; uint32_t imuAt=0;
 float cartFrontRange=NAN,cartRearRange=NAN;uint32_t cartRangeAt=0;
@@ -166,10 +168,12 @@ void command(const String& line){
   heading=h;yaw=r;headingAt=millis();headingValid=true;return;
  }
  if(armed)return;
- if(line=="YARD_CLEAR"){yard.count=0;yardApproved=false;planned=false;return;}
+ if(line=="MISSION_CLEAR"){missionCount=missionIndex=0;missionApproved=planned=false;return;}
+ if(line=="MISSION_APPROVE"&&yardApproved&&missionCount){missionApproved=true;missionIndex=0;segment=mission[0];planned=true;return;}
+ if(line=="YARD_CLEAR"){yard.count=0;yardApproved=false;planned=false;missionApproved=false;missionCount=0;return;}
  double px,py,margin;
- if(sscanf(line.c_str(),"YARD_POINT %lf %lf %c",&px,&py,&extra)==2&&isfinite(px)&&isfinite(py)&&yard.count<128){yard.vertices[yard.count++]={px,py};yardApproved=false;planned=false;return;}
- if(sscanf(line.c_str(),"YARD_MARGIN %lf %c",&margin,&extra)==1&&isfinite(margin)&&margin>=.1&&margin<=10){yard.margin=margin;yardApproved=false;planned=false;return;}
+ if(sscanf(line.c_str(),"YARD_POINT %lf %lf %c",&px,&py,&extra)==2&&isfinite(px)&&isfinite(py)&&yard.count<128){yard.vertices[yard.count++]={px,py};yardApproved=false;planned=false;missionApproved=false;missionCount=0;return;}
+ if(sscanf(line.c_str(),"YARD_MARGIN %lf %c",&margin,&extra)==1&&isfinite(margin)&&margin>=.1&&margin<=10){yard.margin=margin;yardApproved=false;planned=false;missionApproved=false;missionCount=0;return;}
  if(line=="YARD_APPROVE"&&yard.count>=3&&yard.margin>0){yardApproved=true;return;}
  double mx,my,sx,sy,off,ig;
  if(sscanf(line.c_str(),"IMU_CAL %lf %lf %lf %lf %lf %lf %c",&mx,&my,&sx,&sy,&off,&ig,&extra)==6&&isfinite(mx)&&isfinite(my)&&isfinite(sx)&&isfinite(sy)&&isfinite(off)&&isfinite(ig)&&sx>0&&sy>0&&ig>1.2&&ig<7.5){magX=mx;magY=my;magScaleX=sx;magScaleY=sy;headingOffset=off;impactG=ig;imuCalibrated=true;headingValid=false;return;}
@@ -177,9 +181,9 @@ void command(const String& line){
   anchors[id].x=x;anchors[id].y=y;anchors[id].z=z;anchors[id].bias=bias;anchors[id].scale=scale;configured[id]=true;pose.valid=false;return;
  }
  if(sscanf(line.c_str(),"SEG %lf %lf %lf %lf %lf %c",&next.ax,&next.ay,&next.bx,&next.by,&next.speed,&extra)==5&&isfinite(next.ax)&&isfinite(next.ay)&&isfinite(next.bx)&&isfinite(next.by)&&isfinite(next.speed)&&next.speed>0&&next.speed<=0.5){
-  if(yardApproved&&yard.corridor({next.ax,next.ay},{next.bx,next.by})){segment=next;planned=true;}else planned=false;return;
+  if(!missionApproved&&missionCount<MAX_SEGMENTS&&yardApproved&&hypot(next.bx-next.ax,next.by-next.ay)>=.01&&yard.corridor({next.ax,next.ay},{next.bx,next.by})&&(!missionCount||hypot(next.ax-mission[missionCount-1].bx,next.ay-mission[missionCount-1].by)<.00001)){mission[missionCount++]=next;Serial.printf("SEG_ACCEPTED,%u\n",unsigned(missionCount));}else {missionApproved=planned=false;missionCount=0;Serial.println("MISSION_REJECTED");}return;
  }
- if(line=="ARM"&&yardApproved&&yard.contains({pose.x,pose.y})&&imuReady&&imuCalibrated&&millis()-imuAt<=250&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
+ if(line=="ARM"&&missionApproved&&missionIndex<missionCount&&hypot(pose.x-segment.ax,pose.y-segment.ay)<=.10&&yardApproved&&yard.contains({pose.x,pose.y})&&imuReady&&imuCalibrated&&millis()-imuAt<=250&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
 }
 void readLine(Stream& port,bool feedback){
  static String a,b;static bool da=false,db=false;
@@ -237,7 +241,7 @@ void loop(){
  SafetyInput in={now,pose.stamp,fresh,armed,obstacle,!o.valid||fault||latched,contradiction,correction,progress,pose.speed,yaw};
  auto state=safety.update(in);
  if(state==SafetyState::AllStop){armed=false;cart.println("ALL_STOP");}
- else if(!armed||obstacle||o.complete){sendDrive(0,0);if(o.complete)armed=false;}
+ else if(!armed||obstacle||o.complete){sendDrive(0,0);if(armed&&!obstacle&&o.complete&&pose.speed<.02&&fabs(yaw)<.05){if(++missionIndex<missionCount){segment=mission[missionIndex];Serial.printf("MISSION_SEGMENT,%u\n",unsigned(missionIndex));}else{armed=false;planned=missionApproved=false;Serial.println("MISSION_COMPLETE");}}}
  else {double t=o.throttle*factor,s=o.steering*factor;if(state==SafetyState::Slip)t=fmin(t,.15);sendDrive(t,s);}
  Serial.printf("POSE,%.3f,%.3f,%d,%d,%d\n",pose.x,pose.y,fresh,armed,int(state));
 }
