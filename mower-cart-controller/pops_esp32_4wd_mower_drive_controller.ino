@@ -530,7 +530,7 @@ void processAutoCommand(String s){
  autoThrottle=t/1000.0f;autoSteering=st/1000.0f;autoCommandValid=true;lastAutoCommandMs=millis();
 }
 void readAutoSerial(){
- while(Serial2.available()){char c=Serial2.read();if(c=='\n'){if(autoDiscard)autoDiscard=false;else processAutoCommand(autoBuffer);autoBuffer="";}
+ for(unsigned i=0;i<256&&Serial2.available();++i){checkBumpers();char c=Serial2.read();if(c=='\n'){if(autoDiscard)autoDiscard=false;else processAutoCommand(autoBuffer);autoBuffer="";}
  else if(c!='\r'){if(autoDiscard){}else if(autoBuffer.length()<80)autoBuffer+=c;else{autoBuffer="";autoDiscard=true;}}}
 }
 
@@ -542,14 +542,14 @@ bool readAutoSwitch(){
 const char* sonarText(const SonarState& s){return s.fault?"FAULT":(s.blocked?"BLOCK":"clear");}
 void printStatus(bool autoMode){
  uint32_t now=millis();if(now-lastStatusMs<STATUS_INTERVAL_MS)return;lastStatusMs=now;
- Serial.printf("REV12 mode=%s ramp=%+.2f/%+.2f rcArmed=%d GPIO22=%d sonarDisabled=%d front=%s(%.0fcm,%s) rear=%s(%.0fcm,%s)\n",
+ Serial.printf("REV13 mode=%s ramp=%+.2f/%+.2f rcArmed=%d GPIO22=%d sonarDisabled=%d front=%s(%.0fcm,%s) rear=%s(%.0fcm,%s)\n",
  autoMode?"AUTO":"RC",rampThrottle,rampSteering,rcArmed?1:0,digitalRead(PIN_FRONT_ECHO),benchRequested?1:0,
  sonarText(frontSonar),frontSonar.distanceCm,frontSonar.armed?"armed":"UNARMED",
  sonarText(rearSonar),rearSonar.distanceCm,rearSonar.armed?"armed":"UNARMED");
 }
 
 void setup(){
- Serial.begin(115200);Serial.println("POPS MOWER CART FIRMWARE REVISION 12");Serial2.begin(115200,SERIAL_8N1,PIN_AUTO_RX,PIN_AUTO_TX);
+ Serial.begin(115200);Serial.println("POPS MOWER CART FIRMWARE REVISION 13");Serial2.begin(115200,SERIAL_8N1,PIN_AUTO_RX,PIN_AUTO_TX);
  pinMode(PIN_MOTOR_ENABLE,OUTPUT);digitalWrite(PIN_MOTOR_ENABLE,LOW);
  pinMode(PIN_FRONT_BUMPER,INPUT);pinMode(PIN_REAR_BUMPER,INPUT);
  attachInterrupt(digitalPinToInterrupt(PIN_FRONT_BUMPER),frontBumperISR,FALLING);
@@ -589,7 +589,7 @@ void loop(){
   rcArmed=false;rcNeutralTiming=false;
  }
  printStatus(autoMode);static uint32_t lastLink=0;
- if(millis()-lastLink>=100){lastLink=millis();Serial2.printf("STATUS,%d,%d,%d,%d,%d,%.3f,%.3f\n",autoMode,frontHit||digitalRead(PIN_FRONT_BUMPER)==LOW||frontSonar.blocked||!frontSonar.armed,rearHit||digitalRead(PIN_REAR_BUMPER)==LOW||rearSonar.blocked||!rearSonar.armed,frontSonar.fault||rearSonar.fault||benchRequested,allStop,rampThrottle,rampSteering);}
+ if(millis()-lastLink>=100){lastLink=millis();Serial2.printf("RANGE,%d,%.3f,%d,%.3f\n",frontSonar.armed&&!frontSonar.fault,frontSonar.distanceCm/100.0f,rearSonar.armed&&!rearSonar.fault,rearSonar.distanceCm/100.0f);Serial2.printf("STATUS,%d,%d,%d,%d,%d,%.3f,%.3f\n",autoMode,frontHit||digitalRead(PIN_FRONT_BUMPER)==LOW||frontSonar.blocked||!frontSonar.armed,rearHit||digitalRead(PIN_REAR_BUMPER)==LOW||rearSonar.blocked||!rearSonar.armed,frontSonar.fault||rearSonar.fault||benchRequested,allStop,rampThrottle,rampSteering);}
  if(allStop){haltAll();digitalWrite(PIN_MOTOR_ENABLE,LOW);delay(5);return;}
  if(millis()-modeChangeMs<MODE_CHANGE_STOP_MS){haltAll();delay(5);return;}
  if(autoMode){
@@ -609,7 +609,7 @@ void loop(){
    lastRcDebugMs=now;float dl,dr;calculateDriveCommands(t,s,dl,dr);
    float dfl=dl*FRONT_WHEEL_SCALE*FL_TRIM,dfr=dr*FRONT_WHEEL_SCALE*FR_TRIM;
    float drl=dl*RL_TRIM,drr=dr*RR_TRIM;normalizeWheelCommands(dfl,dfr,drl,drr);
-   Serial.printf("REV12 CH1=%u CH2=%u T=%+.2f S=%+.2f L=%+.2f R=%+.2f FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f | MOTOR_SIGN FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f\n",
+   Serial.printf("REV13 CH1=%u CH2=%u T=%+.2f S=%+.2f L=%+.2f R=%+.2f FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f | MOTOR_SIGN FL=%+.2f FR=%+.2f RL=%+.2f RR=%+.2f\n",
      sp,tp,t,s,dl,dr,dfl,dfr,drl,drr,FL_REVERSED?-dfl:dfl,FR_REVERSED?-dfr:dfr,RL_REVERSED?-drl:drl,RR_REVERSED?-drr:drr);
   }
   if(!rcArmed){

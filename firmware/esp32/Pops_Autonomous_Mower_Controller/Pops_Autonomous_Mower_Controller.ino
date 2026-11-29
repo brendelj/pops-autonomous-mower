@@ -64,6 +64,7 @@ double sonarSpeedFactor(const NavSonar& s,uint32_t now){
  return fmax(0.0,fmin(1.0,(s.meters-0.40)/1.60));
 }
 bool discoveryPending=false;
+float cartFrontRange=NAN,cartRearRange=NAN;uint32_t cartRangeAt=0;
 void ingest(uint8_t b){
  uint32_t now=millis();if(len&&now-lastByte>100)len=0;lastByte=now;
  frame[len++]=b;
@@ -122,6 +123,7 @@ void readLine(Stream& port,bool feedback){
   if(c=='\n'){
    if(!discard){line.trim();
     if(feedback){int m,f,r,e,l;float t,s;char extra;
+     if(sscanf(line.c_str(),"RANGE,%d,%f,%d,%f%c",&f,&t,&r,&s,&extra)==4){cartFrontRange=f&&t>=0?t:NAN;cartRearRange=r&&s>=0?s:NAN;cartRangeAt=millis();}
      if(sscanf(line.c_str(),"STATUS,%d,%d,%d,%d,%d,%f,%f%c",&m,&f,&r,&e,&l,&t,&s,&extra)==7&&isfinite(t)&&isfinite(s)){
       mode=m;front=f;rear=r;fault=e;latched=l;appliedT=t;appliedS=s;statusAt=millis();
      }
@@ -151,6 +153,7 @@ void loop(){
  Output o=track(pose,segment,now);
  double factor=sonarSpeedFactor(o.throttle<0?navRear:navFront,now);
  if(fabs(o.steering)>.2)factor=fmin(factor,sonarSpeedFactor(navRear,now));
+ if(cartRangeAt&&now-cartRangeAt<=300){float d=o.throttle<0?cartRearRange:cartFrontRange;if(isfinite(d))factor=fmin(factor,fmax(0.0,fmin(1.0,(d-.4)/1.6)));}
  bool obstacle=front||rear||factor<=0;
  if(armed&&obstacle&&!discoveryPending){
   discoveryPending=true;
