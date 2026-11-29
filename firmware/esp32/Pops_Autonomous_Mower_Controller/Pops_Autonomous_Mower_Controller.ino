@@ -46,6 +46,7 @@
 // a valid segment are present. Not approved for powered testing.
 #include <Arduino.h>
 #include "PopsImuCandidate.h"
+#include "PopsYard.h"
 #include <string.h>
 #include <stdio.h>
 #include "../PopsUwbPositioning.h"
@@ -107,6 +108,8 @@ double sonarSpeedFactor(const NavSonar& s,uint32_t now){
  if(!s.valid||uint32_t(now-s.stamp)>500||s.blocked)return 0;
  return fmax(0.0,fmin(1.0,(s.meters-0.40)/1.60));
 }
+PopsMission::Yard yard;
+bool yardApproved=false;
 bool discoveryPending=false;
 bool imuReady=false,imuCalibrated=false; double magX=0,magY=0,magScaleX=1,magScaleY=1,headingOffset=0,impactG=0; uint32_t imuAt=0;
 float cartFrontRange=NAN,cartRearRange=NAN;uint32_t cartRangeAt=0;
@@ -163,15 +166,20 @@ void command(const String& line){
   heading=h;yaw=r;headingAt=millis();headingValid=true;return;
  }
  if(armed)return;
+ if(line=="YARD_CLEAR"){yard.count=0;yardApproved=false;planned=false;return;}
+ double px,py,margin;
+ if(sscanf(line.c_str(),"YARD_POINT %lf %lf %c",&px,&py,&extra)==2&&isfinite(px)&&isfinite(py)&&yard.count<128){yard.vertices[yard.count++]={px,py};yardApproved=false;planned=false;return;}
+ if(sscanf(line.c_str(),"YARD_MARGIN %lf %c",&margin,&extra)==1&&isfinite(margin)&&margin>=.1&&margin<=10){yard.margin=margin;yardApproved=false;planned=false;return;}
+ if(line=="YARD_APPROVE"&&yard.count>=3&&yard.margin>0){yardApproved=true;return;}
  double mx,my,sx,sy,off,ig;
  if(sscanf(line.c_str(),"IMU_CAL %lf %lf %lf %lf %lf %lf %c",&mx,&my,&sx,&sy,&off,&ig,&extra)==6&&isfinite(mx)&&isfinite(my)&&isfinite(sx)&&isfinite(sy)&&isfinite(off)&&isfinite(ig)&&sx>0&&sy>0&&ig>1.2&&ig<7.5){magX=mx;magY=my;magScaleX=sx;magScaleY=sy;headingOffset=off;impactG=ig;imuCalibrated=true;headingValid=false;return;}
  if(sscanf(line.c_str(),"ANCHOR %d %f %f %f %f %f %c",&id,&x,&y,&z,&bias,&scale,&extra)==6&&id>=0&&id<N&&isfinite(x)&&isfinite(y)&&isfinite(z)&&isfinite(bias)&&isfinite(scale)&&scale>0){
   anchors[id].x=x;anchors[id].y=y;anchors[id].z=z;anchors[id].bias=bias;anchors[id].scale=scale;configured[id]=true;pose.valid=false;return;
  }
  if(sscanf(line.c_str(),"SEG %lf %lf %lf %lf %lf %c",&next.ax,&next.ay,&next.bx,&next.by,&next.speed,&extra)==5&&isfinite(next.ax)&&isfinite(next.ay)&&isfinite(next.bx)&&isfinite(next.by)&&isfinite(next.speed)&&next.speed>0&&next.speed<=0.5){
-  segment=next;planned=true;return;
+  if(yardApproved&&yard.corridor({next.ax,next.ay},{next.bx,next.by})){segment=next;planned=true;}else planned=false;return;
  }
- if(line=="ARM"&&imuReady&&imuCalibrated&&millis()-imuAt<=250&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
+ if(line=="ARM"&&yardApproved&&yard.contains({pose.x,pose.y})&&imuReady&&imuCalibrated&&millis()-imuAt<=250&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
 }
 void readLine(Stream& port,bool feedback){
  static String a,b;static bool da=false,db=false;
@@ -207,6 +215,7 @@ void loop(){
  uint32_t now=millis();updatePose(now);
  static uint32_t tick=0;if(now-tick<100)return;tick=now;
  pose.heading=heading;
+ if(armed&&(!yardApproved||!yard.contains({pose.x,pose.y})))stopLatch();
  bool fresh=imuReady&&imuCalibrated&&now-imuAt<=250&&pose.valid&&now-pose.stamp<=250&&headingValid&&now-headingAt<=250&&statusAt&&now-statusAt<=300;
  if(!mode)armed=false;
  Output o=track(pose,segment,now);
