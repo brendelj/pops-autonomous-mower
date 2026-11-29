@@ -1,5 +1,5 @@
 # ESP32-S3 autonomous navigation firmware
-Revision: BU04 UART integration candidate (2026-11-29). **Unvalidated; motor power must remain disconnected during bench evaluation.**
+Revision: cart Rev13 range telemetry / discovery-hold candidate (2026-11-29). **Unvalidated; motor power must remain disconnected during bench evaluation.**
 
 ## Responsibility and data flow
 The navigation controller receives BU04 ranges, estimates X/Y, compares actual position and heading with a requested line segment, and sends normalized throttle and steering. It does not directly drive motors or read the RC receiver.
@@ -13,7 +13,9 @@ flowchart TD
  D --> E
  P[USB segment command] --> E
  E --> F[Safety supervisor]
- S[Cart STATUS feedback] --> F
+ S[Cart STATUS and RANGE feedback] --> F
+ U[Independent front/rear sonar] --> F
+ F --> Q[Discovery pending hold]
  F --> G[DRV or ALL_STOP]
  G --> S
 ```
@@ -25,6 +27,8 @@ flowchart TD
 | UART1 TX | 17 | Optional BU04 RX |
 | UART2 RX | 18 | Cart GPIO17 TX |
 | UART2 TX | 21 | Cart GPIO16 RX |
+| Front sonar TRIG / ECHO | 4 / 5 | Independent front sensor |
+| Rear sonar TRIG / ECHO | 6 / 7 | Independent rear sensor |
 | USB CDC | Native USB | Console |
 Both UARTs 115200 8N1; common signal ground and compatible 3.3 V logic. Cart-link S3 pins are proposed, not hardware verified. Enable USB CDC on boot. Heading hardware and its pin assignments are not established.
 
@@ -41,20 +45,25 @@ Newline-delimited commands, 115200:
 | ANCHOR id x y z bias scale | Configure anchor 0–7 while disarmed; scale positive |
 | SEG ax ay bx by speed | One line segment, speed positive and at most 0.5 |
 | HEADING radians yawRadiansPerSecond | Temporary live heading adapter, CCW from +X |
-| ARM | Request motion only with valid segment, fresh pose and heading, fresh AUTO cart status, clear sensors, no latch |
+| ARM | Request motion only with valid segment, fresh pose and heading, fresh AUTO cart status, both navigation sonars clear, cart sensors clear, no pending discovery or latch |
 | STOP | Disarm and send neutral |
+| CLEAR_DISCOVERY | While disarmed, clear pending discovery and invalidate segment; new segment required |
 | ALL_STOP | Latch navigation stop and request cart disable |
 No production heading driver or web API exists. Do not substitute fabricated heading for live sensor data.
 
 ## Tracking and safety
-Control tick nominally 100 ms. Pose and heading freshness 250 ms; cart status freshness 300 ms. Lookahead 0.5 m, endpoint tolerance 0.10 m, slow above 0.15 m cross-track error, invalid above 0.40 m. Heading error above 0.5 rad commands zero throttle and steering correction. Safety supervisor checks feedback loss, invalid tracking, cart fault/latch, motion contradicting command and lack of progress. Obstacle hold commands neutral. Contradiction confirmation 250 ms; slip after 1 s without progress; recovery timeout 3 s without progress or 6 s total, nominal 2 s attempt intervals. Attempts are timing windows, not fully implemented distinct recovery maneuvers. ALL_STOP is volatile and has no exposed reset procedure. No automatic detour or perimeter enforcement. No validated stationary heading or stopped-motion verification.
+Control tick nominally 100 ms. Pose and heading freshness 250 ms; cart status freshness 300 ms. Lookahead 0.5 m, endpoint tolerance 0.10 m, slow above 0.15 m cross-track error, invalid above 0.40 m. Heading error above 0.5 rad commands zero throttle and steering correction. Safety supervisor checks feedback loss, invalid tracking, cart fault/latch, motion contradicting command and lack of progress. Obstacle hold commands neutral. Navigation sonar scales throttle and steering by clamp((distance - 0.40)/1.60, 0, 1); invalid, blocked or stale readings yield zero. Cart RANGE telemetry can further reduce the factor. A close/unknown reading or cart obstacle while armed sets discoveryPending and emits DISCOVERY_PENDING with pose, heading and original endpoint. Pending discovery holds neutral until explicitly cleared while disarmed. Automatic physical backoff/turn/probe is not implemented. Contradiction confirmation 250 ms; slip after 1 s without progress; recovery timeout 3 s without progress or 6 s total, nominal 2 s attempt intervals. Attempts are timing windows, not fully implemented distinct recovery maneuvers. ALL_STOP is volatile and has no exposed reset procedure. No automatic detour or perimeter enforcement. No validated stationary heading or stopped-motion verification.
 
 ## Cart protocol and diagnostics
-See [cart manual](../../../mower-cart-controller/README.md). Transmits DRV with XOR checksum and receives STATUS. USB emits POSE,x,y,fresh,armed,state. State enum: 0 Inhibited, 1 Tracking, 2 ObstacleHold, 3 Slip, 4 AllStop. No web path sequence, skipped-pass recording or persistent mission state.
+See [cart manual](../../../mower-cart-controller/README.md). Transmits DRV with XOR checksum and receives STATUS and RANGE (front validity, meters, rear validity, meters). Cart range messages older than 300 ms are ignored for supplementary speed scaling. USB emits POSE,x,y,fresh,armed,state. State enum: 0 Inhibited, 1 Tracking, 2 ObstacleHold, 3 Slip, 4 AllStop. No web path sequence, skipped-pass recording or persistent mission state.
+
+## Independent sonar and discovery
+See [ultrasonic wiring and behavior](ultrasonic.md) and [discovery design](../../../docs/obstacle-discovery.md). USB NAV_SONAR reports side, valid, blocked and meters. The web simulator is offline and not connected to the firmware.
 
 ## Bench verification plan
 With propulsion power disconnected: compile for actual S3 board; replay recorded BU04 frames including bad checksum and missing ranges; verify survey geometry and exclusion of Base 0; verify stale heading/range/status stops; verify cart mode change disarms; verify ALL_STOP in both modes and document reset limitations. Host test source is in tests/test_navigation.cpp; this does not validate Arduino integration or physical safety. Do not proceed to powered operation until independent cutoff, heading, boundary enforcement, reset and motion validation are complete.
 
 ## Revision history
+- Discovery candidate: independent sonar inputs, warning speed scaling, pending discovery hold and cart RANGE feedback; no physical detour or SD persistence.
 - Previous development scaffold: SPI placeholder, no active drive integration.
 - 2026-11-29 candidate: UART ingestion, solver/tracking integration, serial cart feedback and provisional safety logic.
