@@ -58,6 +58,12 @@ void updateNavSonars(){
  else sampleNavSonar(navRear,"REAR");
  nextFront=!nextFront;
 }
+// Warning speed multiplier; invalid samples remain unknown.
+double sonarSpeedFactor(const NavSonar& s,uint32_t now){
+ if(!s.valid||uint32_t(now-s.stamp)>500||s.blocked)return 0;
+ return fmax(0.0,fmin(1.0,(s.meters-0.40)/1.60));
+}
+bool discoveryPending=false;
 void ingest(uint8_t b){
  uint32_t now=millis();if(len&&now-lastByte>100)len=0;lastByte=now;
  frame[len++]=b;
@@ -92,6 +98,7 @@ void stopLatch(){armed=false;safety.latch(StopReason::UnsafeDeviation);cart.prin
 void command(const String& line){
  int id;float x,y,z,bias,scale;double h,r;Segment next;char extra;
  if(line=="ALL_STOP"){stopLatch();return;}
+ if(line=="CLEAR_DISCOVERY"&&!armed){discoveryPending=false;planned=false;return;}
  if(line=="STOP"){armed=false;sendDrive(0,0);return;}
  // HEADING must come from a separate live, independently verified sensor;
  // this USB command is only a temporary adapter. Stale data inhibits motion.
@@ -105,7 +112,7 @@ void command(const String& line){
  if(sscanf(line.c_str(),"SEG %lf %lf %lf %lf %lf %c",&next.ax,&next.ay,&next.bx,&next.by,&next.speed,&extra)==5&&isfinite(next.ax)&&isfinite(next.ay)&&isfinite(next.bx)&&isfinite(next.by)&&isfinite(next.speed)&&next.speed>0&&next.speed<=0.5){
   segment=next;planned=true;return;
  }
- if(line=="ARM"&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
+ if(line=="ARM"&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
 }
 void readLine(Stream& port,bool feedback){
  static String a,b;static bool da=false,db=false;
@@ -135,14 +142,23 @@ void setup(){
 void loop(){
  for(int i=0;i<1024&&uwb.available();i++)ingest(uwb.read());
  readLine(cart,true);updateNavSonars();readLine(Serial,false);
- if(armed&&!navSonarsClear(millis())){armed=false;sendDrive(0,0);Serial.println("NAV_SONAR_HOLD: manual rearm required");}
+ 
  uint32_t now=millis();updatePose(now);
  static uint32_t tick=0;if(now-tick<100)return;tick=now;
  pose.heading=heading;
  bool fresh=pose.valid&&now-pose.stamp<=250&&headingValid&&now-headingAt<=250&&statusAt&&now-statusAt<=300;
  if(!mode)armed=false;
  Output o=track(pose,segment,now);
- bool obstacle=front||rear||!navSonarsClear(now);
+ double factor=sonarSpeedFactor(o.throttle<0?navRear:navFront,now);
+ if(fabs(o.steering)>.2)factor=fmin(factor,sonarSpeedFactor(navRear,now));
+ bool obstacle=front||rear||factor<=0;
+ if(armed&&obstacle&&!discoveryPending){
+  discoveryPending=true;
+  Serial.printf("DISCOVERY_PENDING,%.3f,%.3f,%.3f,%.3f,%.3f\n",pose.x,pose.y,heading,segment.bx,segment.by);
+ }
+ // Physical probing is inhibited until a surveyed footprint validator,
+ // synchronized observations and a persistent mission store are integrated.
+ if(discoveryPending)obstacle=true;
  double forward=vx*cos(heading)+vy*sin(heading);
  bool contradiction=(appliedT>0.1&&forward<-.12)||(appliedT<-.1&&forward>.12)||(fabs(appliedT)<.01&&fabs(appliedS)<.01&&pose.speed>.20);
  bool correction=(!o.complete&&((o.throttle>.08&&forward<.03)||(fabs(o.steering)>.2&&fabs(yaw)<.05)||fabs(o.crossTrack)>.15));
@@ -151,6 +167,6 @@ void loop(){
  auto state=safety.update(in);
  if(state==SafetyState::AllStop){armed=false;cart.println("ALL_STOP");}
  else if(!armed||obstacle||o.complete){sendDrive(0,0);if(o.complete)armed=false;}
- else {double t=o.throttle,s=o.steering;if(state==SafetyState::Slip)t=fmin(t,.15);sendDrive(t,s);}
+ else {double t=o.throttle*factor,s=o.steering*factor;if(state==SafetyState::Slip)t=fmin(t,.15);sendDrive(t,s);}
  Serial.printf("POSE,%.3f,%.3f,%d,%d,%d\n",pose.x,pose.y,fresh,armed,int(state));
 }
