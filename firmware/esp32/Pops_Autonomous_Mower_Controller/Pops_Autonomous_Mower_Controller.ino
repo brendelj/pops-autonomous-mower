@@ -36,7 +36,8 @@
 
  Both UARTs: 115200 baud, 8N1, compatible 3.3V logic.
  Both JSN sensors: regulated +5V supply, common ground.
- Compass, accelerometer and SD card: NOT ASSIGNED in this sketch.
+ I2C GPIO8 SDA / GPIO9 SCL: provisional LIS3MDL + LIS3DH adapter.
+ SD card: NOT ASSIGNED in this sketch.
  Other physical header pins: not documented until exact board is verified.
 ==========================================================================================
 */
@@ -44,6 +45,7 @@
 // until surveyed anchors, fresh heading, fresh position, cart telemetry, and
 // a valid segment are present. Not approved for powered testing.
 #include <Arduino.h>
+#include "PopsImuCandidate.h"
 #include <string.h>
 #include <stdio.h>
 #include "../PopsUwbPositioning.h"
@@ -106,6 +108,7 @@ double sonarSpeedFactor(const NavSonar& s,uint32_t now){
  return fmax(0.0,fmin(1.0,(s.meters-0.40)/1.60));
 }
 bool discoveryPending=false;
+bool imuReady=false,imuCalibrated=false; double magX=0,magY=0,magScaleX=1,magScaleY=1,headingOffset=0,impactG=0; uint32_t imuAt=0;
 float cartFrontRange=NAN,cartRearRange=NAN;uint32_t cartRangeAt=0;
 void ingest(uint8_t b){
  uint32_t now=millis();if(len&&now-lastByte>100)len=0;lastByte=now;
@@ -138,6 +141,17 @@ void sendDrive(double t,double s){
  cart.printf("%s*%02X\n",body,c);
 }
 void stopLatch(){armed=false;safety.latch(StopReason::UnsafeDeviation);cart.println("ALL_STOP");}
+void updateImu(){
+ if(!imuReady)return;
+ PopsImu::Sample v;if(!PopsImu::sample(v))return;
+ uint32_t now=millis();double g=sqrt(v.ax*v.ax+v.ay*v.ay+v.az*v.az);
+ if(imuCalibrated&&impactG>0&&g>=impactG){stopLatch();Serial.println("IMPACT_ALL_STOP");}
+ if(imuCalibrated&&g>.85&&g<1.15&&fabs(v.az)>.85){
+  double x=(v.mx-magX)*magScaleX,y=(v.my-magY)*magScaleY;
+  if(hypot(x,y)>1){double h=remainder(atan2(y,x)+headingOffset,6.283185307179586);double dt=(now-headingAt)/1000.0;yaw=headingValid&&dt>0&&dt<.5?remainder(h-heading,6.283185307179586)/dt:0;heading=h;headingAt=now;headingValid=true;}
+ }
+ imuAt=now;
+}
 void command(const String& line){
  int id;float x,y,z,bias,scale;double h,r;Segment next;char extra;
  if(line=="ALL_STOP"){stopLatch();return;}
@@ -145,17 +159,19 @@ void command(const String& line){
  if(line=="STOP"){armed=false;sendDrive(0,0);return;}
  // HEADING must come from a separate live, independently verified sensor;
  // this USB command is only a temporary adapter. Stale data inhibits motion.
- if(sscanf(line.c_str(),"HEADING %lf %lf %c",&h,&r,&extra)==2&&isfinite(h)&&isfinite(r)){
+ if(!imuReady&&sscanf(line.c_str(),"HEADING %lf %lf %c",&h,&r,&extra)==2&&isfinite(h)&&isfinite(r)){
   heading=h;yaw=r;headingAt=millis();headingValid=true;return;
  }
  if(armed)return;
+ double mx,my,sx,sy,off,ig;
+ if(sscanf(line.c_str(),"IMU_CAL %lf %lf %lf %lf %lf %lf %c",&mx,&my,&sx,&sy,&off,&ig,&extra)==6&&isfinite(mx)&&isfinite(my)&&isfinite(sx)&&isfinite(sy)&&isfinite(off)&&isfinite(ig)&&sx>0&&sy>0&&ig>1.2&&ig<7.5){magX=mx;magY=my;magScaleX=sx;magScaleY=sy;headingOffset=off;impactG=ig;imuCalibrated=true;headingValid=false;return;}
  if(sscanf(line.c_str(),"ANCHOR %d %f %f %f %f %f %c",&id,&x,&y,&z,&bias,&scale,&extra)==6&&id>=0&&id<N&&isfinite(x)&&isfinite(y)&&isfinite(z)&&isfinite(bias)&&isfinite(scale)&&scale>0){
   anchors[id].x=x;anchors[id].y=y;anchors[id].z=z;anchors[id].bias=bias;anchors[id].scale=scale;configured[id]=true;pose.valid=false;return;
  }
  if(sscanf(line.c_str(),"SEG %lf %lf %lf %lf %lf %c",&next.ax,&next.ay,&next.bx,&next.by,&next.speed,&extra)==5&&isfinite(next.ax)&&isfinite(next.ay)&&isfinite(next.bx)&&isfinite(next.by)&&isfinite(next.speed)&&next.speed>0&&next.speed<=0.5){
   segment=next;planned=true;return;
  }
- if(line=="ARM"&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
+ if(line=="ARM"&&imuReady&&imuCalibrated&&millis()-imuAt<=250&&!discoveryPending&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
 }
 void readLine(Stream& port,bool feedback){
  static String a,b;static bool da=false,db=false;
@@ -177,6 +193,7 @@ void readLine(Stream& port,bool feedback){
 }
 void setup(){
  Serial.begin(115200);
+ imuReady=PopsImu::begin();Serial.printf("IMU_READY,%d\n",imuReady);
  uwb.begin(115200,SERIAL_8N1,16,17);
  cart.begin(115200,SERIAL_8N1,18,21);
  pinMode(FRONT_TRIG,OUTPUT);digitalWrite(FRONT_TRIG,LOW);pinMode(FRONT_ECHO,INPUT);
@@ -185,12 +202,12 @@ void setup(){
 }
 void loop(){
  for(int i=0;i<1024&&uwb.available();i++)ingest(uwb.read());
- readLine(cart,true);updateNavSonars();readLine(Serial,false);
+ readLine(cart,true);updateImu();updateNavSonars();readLine(Serial,false);
  
  uint32_t now=millis();updatePose(now);
  static uint32_t tick=0;if(now-tick<100)return;tick=now;
  pose.heading=heading;
- bool fresh=pose.valid&&now-pose.stamp<=250&&headingValid&&now-headingAt<=250&&statusAt&&now-statusAt<=300;
+ bool fresh=imuReady&&imuCalibrated&&now-imuAt<=250&&pose.valid&&now-pose.stamp<=250&&headingValid&&now-headingAt<=250&&statusAt&&now-statusAt<=300;
  if(!mode)armed=false;
  Output o=track(pose,segment,now);
  double factor=sonarSpeedFactor(o.throttle<0?navRear:navFront,now);
