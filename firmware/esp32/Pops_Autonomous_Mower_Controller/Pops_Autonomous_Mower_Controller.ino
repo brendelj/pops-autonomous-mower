@@ -37,7 +37,7 @@
  Both UARTs: 115200 baud, 8N1, compatible 3.3V logic.
  Both JSN sensors: regulated +5V supply, common ground.
  I2C GPIO8 SDA / GPIO9 SCL: provisional LIS3MDL + LIS3DH adapter.
- SD card: NOT ASSIGNED in this sketch.
+ SD SPI: CS10 MOSI11 SCK12 MISO13 (provisional).
  Other physical header pins: not documented until exact board is verified.
 ==========================================================================================
 */
@@ -47,6 +47,7 @@
 #include <Arduino.h>
 #include "PopsImuCandidate.h"
 #include "PopsYard.h"
+#include "PopsStore.h"
 #include <string.h>
 #include <stdio.h>
 #include "../PopsUwbPositioning.h"
@@ -110,6 +111,7 @@ double sonarSpeedFactor(const NavSonar& s,uint32_t now){
 }
 PopsMission::Yard yard;
 bool yardApproved=false;
+bool sdReady=false;
 constexpr size_t MAX_SEGMENTS=1024;
 Segment mission[MAX_SEGMENTS]; size_t missionCount=0,missionIndex=0; bool missionApproved=false;
 bool discoveryPending=false;
@@ -168,6 +170,19 @@ void command(const String& line){
   heading=h;yaw=r;headingAt=millis();headingValid=true;return;
  }
  if(armed)return;
+ if(line=="MISSION_SAVE"&&sdReady&&missionApproved&&yardApproved){
+ String data="YARD_CLEAR\n"; char row[180];
+ for(size_t i=0;i<yard.count;i++){snprintf(row,sizeof(row),"YARD_POINT %.9f %.9f\n",yard.vertices[i].x,yard.vertices[i].y);data+=row;}
+ snprintf(row,sizeof(row),"YARD_MARGIN %.9f\nYARD_APPROVE\nMISSION_CLEAR\n",yard.margin);data+=row;
+ for(size_t i=0;i<missionCount;i++){const Segment& m=mission[i];snprintf(row,sizeof(row),"SEG %.9f %.9f %.9f %.9f %.9f\n",m.ax,m.ay,m.bx,m.by,m.speed);data+=row;}
+ data+="MISSION_APPROVE\n";Serial.println(PopsStore::save("/data/mission.txt",data)?"MISSION_SAVED":"MISSION_SAVE_FAILED");return;
+ }
+ if(line=="MISSION_LOAD"&&sdReady){
+ File f=SD.open("/data/mission.txt",FILE_READ);if(!f||f.size()>180000){if(f)f.close();return;}
+ yardApproved=missionApproved=planned=false;yard.count=missionCount=0;
+ bool ok=true;while(f.available()){String row=f.readStringUntil('\n');row.trim();if(row.length()>160||!(row=="YARD_CLEAR"||row=="YARD_APPROVE"||row=="MISSION_CLEAR"||row=="MISSION_APPROVE"||row.startsWith("YARD_POINT ")||row.startsWith("YARD_MARGIN ")||row.startsWith("SEG "))){ok=false;break;}command(row);}
+ f.close();if(!ok||!missionApproved){missionApproved=planned=false;Serial.println("MISSION_LOAD_FAILED");}else{missionApproved=planned=false;Serial.println("MISSION_LOADED_REAPPROVAL_REQUIRED");}return;
+ }
  if(line=="MISSION_CLEAR"){missionCount=missionIndex=0;missionApproved=planned=false;return;}
  if(line=="MISSION_APPROVE"&&yardApproved&&missionCount){missionApproved=true;missionIndex=0;segment=mission[0];planned=true;return;}
  if(line=="YARD_CLEAR"){yard.count=0;yardApproved=false;planned=false;missionApproved=false;missionCount=0;return;}
@@ -205,6 +220,7 @@ void readLine(Stream& port,bool feedback){
 }
 void setup(){
  Serial.begin(115200);
+ sdReady=PopsStore::begin();Serial.printf("SD_READY,%d\n",sdReady);
  imuReady=PopsImu::begin();Serial.printf("IMU_READY,%d\n",imuReady);
  uwb.begin(115200,SERIAL_8N1,16,17);
  cart.begin(115200,SERIAL_8N1,18,21);

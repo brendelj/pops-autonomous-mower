@@ -1,0 +1,2 @@
+# Step 3: SD mission storage candidate
+SPI CS10 MOSI11 SCK12 MISO13. MISSION_SAVE writes approved yard and route to /data/mission.txt using temporary and backup files. MISSION_LOAD accepts only yard/mission commands, never ARM, and requires explicit MISSION_APPROVE afterward. Only one mission slot; calibration, obstacles, progress, JSON and multi-yard storage remain outstanding. Save/load only disarmed. No compilation or power-loss testing.
