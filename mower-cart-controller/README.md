@@ -17,6 +17,58 @@ flowchart TD
  P --> S[STATUS and RANGE to S3]
 ```
 
+## Physical header pinout
+
+```text
+ Viewed from ABOVE, component side up, Type-C connector at the BOTTOM.
+ EVERY physical header pin is shown.
+
+                                  ANTENNA
+                            .-----------------.
+                            |   ESP-WROOM-32  |
+                            |                 |
+ UNUSED                EN  | o             o | D23 / GPIO23  <--- RC/AUTO SWITCH
+ FRONT BUMPER  VP / GPIO36 | o             o | D22 / GPIO22  <--- FRONT JSN ECHO *
+ REAR BUMPER   VN / GPIO39 | o             o | TX0 / GPIO1        USB SERIAL TX
+ FlySky CH1 STEERING --->34| o             o | RX0 / GPIO3        USB SERIAL RX
+ FlySky CH2 THROTTLE --->35| o             o | D21 / GPIO21  ---> FRONT JSN TRIG
+ REAR LEFT RPWM       <---32| o             o | D19 / GPIO19  ---> REAR RIGHT LPWM
+ REAR LEFT LPWM       <---33| o             o | D18 / GPIO18  ---> REAR RIGHT RPWM
+ FRONT LEFT RPWM      <---25| o             o | D5  / GPIO5   <--- REAR JSN ECHO *
+ FRONT LEFT LPWM      <---26| o             o | D17 / GPIO17  ---> AUTO ESP32 RX (TX2)
+ FRONT RIGHT RPWM     <---27| o             o | D16 / GPIO16  <--- AUTO ESP32 TX (RX2)
+ FRONT RIGHT LPWM     <---14| o             o | D4  / GPIO4   ---> REAR JSN TRIG
+ UNUSED / STRAP          12| o             o | D2  / GPIO2        UNUSED / STRAP
+ BTS7960 ENABLE       <---13| o             o | D15 / GPIO15       UNUSED / STRAP
+ COMMON GROUND          GND| o             o | GND                COMMON GROUND
+ +5V BUCK ------------> VIN| o             o | 3V3                UNUSED
+                            |                 |
+                            |     TYPE-C      |
+                            '-------| |-------'
+
+ * JSN-SR04T ECHO is 5V. DO NOT connect ECHO directly to ESP32.
+   Use a 5V -> 3.3V divider/level shifter on GPIO22 and GPIO5.
+
+ PHYSICAL HEADER ORDER (TOP -> BOTTOM)
+ -----------------------------------------------------------------------------------------
+ LEFT SIDE                               RIGHT SIDE
+ EN        UNUSED                        GPIO23   RC/AUTO SWITCH
+ GPIO36    FRONT BUMPER NO                GPIO22   FRONT JSN-SR04T ECHO *
+ GPIO39    REAR BUMPER NO                 GPIO1    USB SERIAL TX
+ GPIO34    FLYSKY CH1 STEERING           GPIO3    USB SERIAL RX
+ GPIO35    FLYSKY CH2 THROTTLE           GPIO21   FRONT JSN-SR04T TRIG
+ GPIO32    REAR LEFT RPWM                GPIO19   REAR RIGHT LPWM
+ GPIO33    REAR LEFT LPWM                GPIO18   REAR RIGHT RPWM
+ GPIO25    FRONT LEFT RPWM               GPIO5    REAR JSN-SR04T ECHO *
+ GPIO26    FRONT LEFT LPWM               GPIO17   AUTO ESP32 RX
+ GPIO27    FRONT RIGHT RPWM              GPIO16   AUTO ESP32 TX
+ GPIO14    FRONT RIGHT LPWM              GPIO4    REAR JSN-SR04T TRIG
+ GPIO12    UNUSED / STRAP                GPIO2    UNUSED / STRAP
+ GPIO13    ALL BTS7960 ENABLES           GPIO15   UNUSED / STRAP
+ GND       COMMON GROUND                 GND      COMMON GROUND
+ VIN       +5V FROM BUCK                 3V3      UNUSED
+```
+
 ## GPIO wiring
 | Function | GPIO |
 |---|---|

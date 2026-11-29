@@ -1,7 +1,16 @@
 /*
 ==========================================================================================
- POPS' AUTONOMOUS MOWER - MOWER CART DRIVE CONTROLLER                     (revision 12)
+ POPS' AUTONOMOUS MOWER - MOWER CART DRIVE CONTROLLER                     (revision 13)
 ==========================================================================================
+ REVISION 13 - RANGE TELEMETRY / BOUNDED SERIAL RECEIVE
+ -----------------------------------------------------------------------------------------
+   RANGE telemetry reports front/rear distance and validity to navigation.
+   Serial receive is bounded and checks bumpers between bytes.
+ REVISION 12 - FRONT AND REAR BUMPER SWITCHES
+ -----------------------------------------------------------------------------------------
+   Normally open switches latch ALL_STOP in RC and AUTO.
+   GPIO36/39 each require external 10K pull-up to 3.3V.
+
  REVISION 10 - SMOOTH PIVOT TRANSITION AND RESPONSIVE MOVING STEERING
  -----------------------------------------------------------------------------------------
    Periodic status includes firmware revision, GPIO22 and bench state.
@@ -124,8 +133,8 @@
  -----------------------------------------------------------------------------------------
  LEFT SIDE                               RIGHT SIDE
  EN        UNUSED                        GPIO23   RC/AUTO SWITCH
- GPIO36    FRONT BUMPER NO                        GPIO22   FRONT JSN-SR04T ECHO *
- GPIO39    REAR BUMPER NO                        GPIO1    USB SERIAL TX
+ GPIO36    FRONT BUMPER NO                GPIO22   FRONT JSN-SR04T ECHO *
+ GPIO39    REAR BUMPER NO                 GPIO1    USB SERIAL TX
  GPIO34    FLYSKY CH1 STEERING           GPIO3    USB SERIAL RX
  GPIO35    FLYSKY CH2 THROTTLE           GPIO21   FRONT JSN-SR04T TRIG
  GPIO32    REAR LEFT RPWM                GPIO19   REAR RIGHT LPWM
@@ -152,8 +161,8 @@
              CLOSED -> GND = AUTONOMOUS MODE
 
  AUTONOMOUS ESP32 UART
-   GPIO16 RX2 <- Autonomous ESP32 TX
-   GPIO17 TX2 -> Autonomous ESP32 RX
+   GPIO16 RX2 <- Autonomous ESP32-S3 GPIO21 TX
+   GPIO17 TX2 -> Autonomous ESP32-S3 GPIO18 RX
 
  FRONT JSN-SR04T
    GPIO21 -> TRIG

@@ -1,3 +1,45 @@
+/*
+==========================================================================================
+ POPS' AUTONOMOUS MOWER - ESP32-S3 AUTONOMOUS NAVIGATION CONTROLLER
+==========================================================================================
+ BOARD / HARDWARE
+ -----------------------------------------------------------------------------------------
+ ESP32-S3 development board; exact physical header order not verified.
+ Functional wiring below is NOT a physical header layout. Do not infer pin positions.
+ All GPIO numbers match the current sketch. Proposed assignments require board verification.
+
+                         .------------------------.
+ FRONT JSN TRIG     <----| GPIO4                  |
+ FRONT JSN ECHO     ---->| GPIO5                  |
+ REAR JSN TRIG      <----| GPIO6                  |
+ REAR JSN ECHO      ---->| GPIO7      ESP32-S3    |
+ BU04 PA2 TX        ---->| GPIO16 RX1             |
+ BU04 optional RX   <----| GPIO17 TX1             |
+ CART GPIO17 TX     ---->| GPIO18 RX2             |
+ CART GPIO16 RX     <----| GPIO21 TX2             |
+ COMMON GROUND      -----| GND                    |
+                         | Native USB / CDC       |
+                         '------------------------'
+
+ GPIO ASSIGNMENTS - CURRENT SOURCE
+ -----------------------------------------------------------------------------------------
+ GPIO4   OUTPUT   FRONT JSN TRIG
+ GPIO5   INPUT    FRONT JSN ECHO (5V -> 3.3V level conversion)
+ GPIO6   OUTPUT   REAR JSN TRIG
+ GPIO7   INPUT    REAR JSN ECHO (5V -> 3.3V level conversion)
+ GPIO16  INPUT    BU04 UART RX1 <- PA2 TX
+ GPIO17  OUTPUT   BU04 UART TX1 -> optional BU04 RX
+ GPIO18  INPUT    CART UART RX2 <- cart GPIO17 TX
+ GPIO21  OUTPUT   CART UART TX2 -> cart GPIO16 RX
+ GND              COMMON SIGNAL GROUND
+ USB              NATIVE USB CDC CONSOLE
+
+ Both UARTs: 115200 baud, 8N1, compatible 3.3V logic.
+ Both JSN sensors: regulated +5V supply, common ground.
+ Compass, accelerometer and SD card: NOT ASSIGNED in this sketch.
+ Other physical header pins: not documented until exact board is verified.
+==========================================================================================
+*/
 // BU04 UART integration candidate. Autonomous propulsion remains disarmed
 // until surveyed anchors, fresh heading, fresh position, cart telemetry, and
 // a valid segment are present. Not approved for powered testing.
