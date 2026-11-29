@@ -77,3 +77,29 @@ Cut path instructions are analogous to CNC G-code: advance only after physical c
 
 ## Validation
 Static source review confirmed absence of legacy RC input and direct motor output identifiers and preservation of UWB initialization. No ESP32 compilation or hardware testing has been performed. Validate board pin mapping, UART communication, ranging, heading, obstacle feedback, position freshness, path execution and independent shutdown before enabling autonomous motion. Do not deploy this integration scaffold as functioning autonomous mower firmware.
+
+## Subsequent component commits — November 29, 2026
+
+- [Eight-base solver](../PopsUwbPositioning.h): base IDs 0–7; excludes base 0 when more than four valid calibrated observations exist. Commit 822260af.
+- [Segment tracking](../PopsNavigation.h): computes normalized throttle and steering from supplied position, heading, ground speed and target segment. Commit eef4ae2b.
+- [Safety supervisor](../PopsNavigationSafety.h): evaluates supplied feedback flags and latches a software stop state. Commit 8e9e9778.
+
+These headers are not called by the current sketch. The following diagram shows component interfaces, not a working runtime pipeline.
+
+```mermaid
+flowchart TD
+ A[Live BU04 acquisition - missing] -.-> B[Eight-base solver]
+ B -.-> C[Pose and velocity estimation - missing]
+ H[Heading source - missing] -.-> C
+ C -.-> D[Segment tracking component]
+ E[Path executor - missing] -.-> D
+ D -.-> F[Safety supervisor component]
+ G[Command response classifier - missing] -.-> F
+ F -.-> I[Latched cart shutdown - missing]
+ F -.-> J[Serial command integration - missing]
+```
+
+Tracking rejects poses older than 500 ms, uses 0.5 m lookahead, 0.1 m endpoint tolerance, slows above 0.15 m cross-track error and rejects above 0.4 m. Gains and units-to-throttle mapping are provisional. Safety timing: 250 ms contradictory response, 1 s without progress to SLIP, 2 s correction intervals, 3 intervals maximum, 3 s without progress or 6 s total recovery to ALL STOP. Intervals are timers, not executed corrective maneuvers. Obstacle holds reset correction tracking. Stop verification currently uses a single fresh low-speed and low-yaw-rate observation; sustained independent verification is still required. The supervisor consumes classification flags rather than deriving them. No physical stop output is connected.
+
+### Validation status
+Source inspection only; no target compilation, automated tests or hardware validation recorded. The sketch remains neutral-only and UART disabled by default. Do not enable autonomous propulsion. The earlier four-anchor description above refers to the original version; the current header has eight entries. Integration, real ranging, heading, path execution, classifier, cart Rev 11 and independent shutdown remain outstanding.
