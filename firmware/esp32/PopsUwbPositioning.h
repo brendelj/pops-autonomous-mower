@@ -3,9 +3,10 @@
 #include <math.h>
 
 // Independent of BU04 transport. Distances and coordinates are METERS.
-// Anchor array indices correspond to base IDs 0 through 7.
+// Four anchor observations plus the resulting mower position are the five
+// information records passed through the positioning pipeline.
 namespace PopsUWB {
-constexpr int N = 8;
+constexpr int N = 4;
 struct Anchor { float x,y,z; float bias=0; float scale=1; };
 struct Range { float meters=NAN; uint32_t timeMs=0; bool valid=false; };
 struct Fix { float x=NAN,y=NAN,rms=NAN; uint8_t used=0; bool valid=false; };
@@ -40,7 +41,6 @@ inline Fix solve(const Anchor a[N],const Range r[N],float tagZ,
     if(!isfinite(d[i])||d[i]<=0)continue;
     ids[m++]=i;
   }
-  if(m>4 && ids[0]==0) { for(int j=1;j<m;j++) ids[j-1]=ids[j]; --m; }
   out.used=m;
   if(m<3)return out;
   // Linearized equations relative to first valid anchor.
