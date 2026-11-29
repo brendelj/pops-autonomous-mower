@@ -16,6 +16,48 @@ Pose pose={}; Segment segment={}; SafetySupervisor safety;
 float tagZ=0; bool armed=false, planned=false, headingValid=false;
 uint32_t headingAt=0, statusAt=0; double heading=0,yaw=0,vx=0,vy=0;
 int mode=0,front=1,rear=1,fault=1,latched=0; float appliedT=0,appliedS=0;
+// Independent navigation sonars. Provisional ESP32-S3 pin assignments.
+constexpr uint8_t FRONT_TRIG=4, FRONT_ECHO=5, REAR_TRIG=6, REAR_ECHO=7;
+struct NavSonar {
+ uint8_t trig,echo;
+ bool blocked,valid;
+ uint32_t stamp;
+ float meters;
+};
+NavSonar navFront={FRONT_TRIG,FRONT_ECHO,true,false,0,NAN};
+NavSonar navRear={REAR_TRIG,REAR_ECHO,true,false,0,NAN};
+bool navSonarClear(const NavSonar& s,uint32_t now){
+ return s.valid && !s.blocked && uint32_t(now-s.stamp)<=500;
+}
+bool navSonarsClear(uint32_t now){
+ return navSonarClear(navFront,now)&&navSonarClear(navRear,now);
+}
+void sampleNavSonar(NavSonar& s,const char* name){
+ s.valid=false;s.meters=NAN;
+ if(digitalRead(s.echo)==LOW){
+  digitalWrite(s.trig,LOW);delayMicroseconds(3);
+  digitalWrite(s.trig,HIGH);delayMicroseconds(12);digitalWrite(s.trig,LOW);
+  unsigned long us=pulseIn(s.echo,HIGH,30000);
+  if(us){
+   s.meters=us*0.0001715f;
+   s.valid=isfinite(s.meters)&&s.meters>0&&s.meters<=5.0f;
+  }
+ }
+ s.stamp=millis();
+ // Conservative: no echo or stuck echo is unknown, not clear.
+ s.blocked=!s.valid || s.meters<(s.blocked?0.50f:0.40f);
+ Serial.printf("NAV_SONAR,%s,%d,%d,%.3f\n",name,s.valid,s.blocked,s.meters);
+ // Range observation only; do not infer a global obstacle without calibrated
+ // sensor mounting offset, beam geometry and time-aligned heading/pose.
+}
+void updateNavSonars(){
+ static uint32_t last=0;static bool nextFront=true;
+ if(uint32_t(millis()-last)<75)return;
+ last=millis();
+ if(nextFront)sampleNavSonar(navFront,"FRONT");
+ else sampleNavSonar(navRear,"REAR");
+ nextFront=!nextFront;
+}
 void ingest(uint8_t b){
  uint32_t now=millis();if(len&&now-lastByte>100)len=0;lastByte=now;
  frame[len++]=b;
@@ -63,7 +105,7 @@ void command(const String& line){
  if(sscanf(line.c_str(),"SEG %lf %lf %lf %lf %lf %c",&next.ax,&next.ay,&next.bx,&next.by,&next.speed,&extra)==5&&isfinite(next.ax)&&isfinite(next.ay)&&isfinite(next.bx)&&isfinite(next.by)&&isfinite(next.speed)&&next.speed>0&&next.speed<=0.5){
   segment=next;planned=true;return;
  }
- if(line=="ARM"&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&safety.state!=SafetyState::AllStop)armed=true;
+ if(line=="ARM"&&planned&&pose.valid&&headingValid&&millis()-headingAt<=250&&millis()-pose.stamp<=250&&statusAt&&millis()-statusAt<=300&&mode&&!fault&&!latched&&!front&&!rear&&navSonarsClear(millis())&&safety.state!=SafetyState::AllStop)armed=true;
 }
 void readLine(Stream& port,bool feedback){
  static String a,b;static bool da=false,db=false;
@@ -86,18 +128,21 @@ void setup(){
  Serial.begin(115200);
  uwb.begin(115200,SERIAL_8N1,16,17);
  cart.begin(115200,SERIAL_8N1,18,21);
- Serial.println("Navigation UART integration candidate; disarmed");
+ pinMode(FRONT_TRIG,OUTPUT);digitalWrite(FRONT_TRIG,LOW);pinMode(FRONT_ECHO,INPUT);
+ pinMode(REAR_TRIG,OUTPUT);digitalWrite(REAR_TRIG,LOW);pinMode(REAR_ECHO,INPUT);
+ Serial.println("Navigation UART integration candidate; independent front/rear sonar; disarmed");
 }
 void loop(){
  for(int i=0;i<1024&&uwb.available();i++)ingest(uwb.read());
- readLine(cart,true);readLine(Serial,false);
+ readLine(cart,true);updateNavSonars();readLine(Serial,false);
+ if(armed&&!navSonarsClear(millis())){armed=false;sendDrive(0,0);Serial.println("NAV_SONAR_HOLD: manual rearm required");}
  uint32_t now=millis();updatePose(now);
  static uint32_t tick=0;if(now-tick<100)return;tick=now;
  pose.heading=heading;
  bool fresh=pose.valid&&now-pose.stamp<=250&&headingValid&&now-headingAt<=250&&statusAt&&now-statusAt<=300;
  if(!mode)armed=false;
  Output o=track(pose,segment,now);
- bool obstacle=front||rear;
+ bool obstacle=front||rear||!navSonarsClear(now);
  double forward=vx*cos(heading)+vy*sin(heading);
  bool contradiction=(appliedT>0.1&&forward<-.12)||(appliedT<-.1&&forward>.12)||(fabs(appliedT)<.01&&fabs(appliedS)<.01&&pose.speed>.20);
  bool correction=(!o.complete&&((o.throttle>.08&&forward<.03)||(fabs(o.steering)>.2&&fabs(yaw)<.05)||fabs(o.crossTrack)>.15));
